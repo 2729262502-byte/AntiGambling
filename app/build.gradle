@@ -4,7 +4,7 @@ plugins {
 
 android {
     namespace 'com.example.antigambling'
-    compileS34
+     compileSdk 34
 
     defaultConfig {
         applicationId "co.antigambling"
