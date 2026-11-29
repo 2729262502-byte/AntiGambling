@@ -29,31 +29,13 @@ public class HookEntry implements IXposedHookLoadPackage {
 
     @Override
     public void handleLoadPackage(LoadPackageParam lpparam) {
-        XposedBridge.log("AntiGambling 抓包版注入: " + lpparam.packageName);
-            // 1. 拦截 WebView 底层网络请求（真正的抓包点）
-    try {
-        XposedHelpers.findAndHookMethod(WebViewClient.class, "shouldInterceptRequest", WebView.class, WebResourceRequest.class, new XC_MethodHook() {
-            @Override protected void beforeHookedMethod(MethodHookParam param) {
-                WebResourceRequest req = (WebResourceRequest) param.args[1];
-                WebView wv = (WebView) param.thisObject;
-                if (req != null && wv != null) {
-                    String url = req.getUrl().toString();
-                    if (checkUrl(wv.getContext(), url)) {
-                        XposedBridge.log("AntiGambling 抓包拦截: " + url);
-                        param.setResult(null); // 直接掐断请求
-                        showWarning(wv, url);
-                    }
-                }
-            }
-        });
-    } catch (Throwable t) {}
-
-    // 2. 拦截网页加载入口 loadUrl
+        XposedBridge.log("AntiGambling 终极修复版注入: " + lpparam.packageName);
+            // 1. 拦截 loadUrl
     try {
         XposedHelpers.findAndHookMethod(WebView.class, "loadUrl", String.class, new XC_MethodHook() {
             @Override protected void beforeHookedMethod(MethodHookParam param) {
                 String url = (String) param.args[0];
-                WebView wv = (WebView) param.thisObject;
+                WebView wv = (WebView) param.thisObject; // loadUrl 属于 WebView，这里可以强转
                 if (url != null && wv != null && checkUrl(wv.getContext(), url)) {
                     param.setResult(null);
                     wv.stopLoading();
@@ -69,12 +51,26 @@ public class HookEntry implements IXposedHookLoadPackage {
         });
     } catch (Throwable t) {}
 
-    // 3. 拦截所有跳转
+    // 2. 拦截网页内部跳转 (WebViewClient 方法，必须从 args[0] 拿 WebView)
     try {
-        XposedHelpers.findAndHookMethod(WebView.class, "shouldOverrideUrlLoading", WebView.class, WebResourceRequest.class, new XC_MethodHook() {
+        XposedHelpers.findAndHookMethod(WebViewClient.class, "shouldOverrideUrlLoading", WebView.class, String.class, new XC_MethodHook() {
             @Override protected void beforeHookedMethod(MethodHookParam param) {
+                WebView wv = (WebView) param.args[0]; // 正确获取方式
+                String url = (String) param.args[1];
+                if (url != null && wv != null && checkUrl(wv.getContext(), url)) {
+                    param.setResult(true);
+                    showWarning(wv, url);
+                }
+            }
+        });
+    } catch (Throwable t) {}
+
+    // 3. 拦截新版跳转 (同样从 args[0] 拿)
+    try {
+        XposedHelpers.findAndHookMethod(WebViewClient.class, "shouldOverrideUrlLoading", WebView.class, WebResourceRequest.class, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam param) {
+                WebView wv = (WebView) param.args[0]; // 正确获取方式
                 WebResourceRequest req = (WebResourceRequest) param.args[1];
-                WebView wv = (WebView) param.thisObject;
                 if (req != null && wv != null && checkUrl(wv.getContext(), req.getUrl().toString())) {
                     param.setResult(true);
                     showWarning(wv, req.getUrl().toString());
