@@ -14,9 +14,11 @@ import android.view.Gravity;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
-import java.net.URL;
-import java.net.SocketException;
+import android.webkit.WebViewClient;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import java.util.*;
 import de.robv.android.xposed.*;
 import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam;
@@ -28,20 +30,25 @@ public class HookEntry implements IXposedHookLoadPackage {
     @Override
     public void handleLoadPackage(LoadPackageParam lpparam) {
         XposedBridge.log("AntiGambling 抓包版注入: " + lpparam.packageName);
-
-        // 1. 底层网络拦截（抓包）
-        try {
-            XposedHelpers.findAndHookMethod(URL.class, "openConnection", new XC_MethodHook() {
-                @Override protected void beforeHookedMethod(MethodHookParam param) {
-                    URL url = (URL) param.thisObject;
-                    if (url != null && checkUrl(null, url.toString())) {
-                        XposedBridge.log("AntiGambling 底层拦截: " + url);
-                        param.setThrowable(new SocketException("Blocked"));
+            // 1. 拦截 WebView 底层网络请求（真正的抓包点）
+    try {
+        XposedHelpers.findAndHookMethod(WebViewClient.class, "shouldInterceptRequest", WebView.class, WebResourceRequest.class, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam param) {
+                WebResourceRequest req = (WebResourceRequest) param.args[1];
+                WebView wv = (WebView) param.thisObject;
+                if (req != null && wv != null) {
+                    String url = req.getUrl().toString();
+                    if (checkUrl(wv.getContext(), url)) {
+                        XposedBridge.log("AntiGambling 抓包拦截: " + url);
+                        param.setResult(null); // 直接掐断请求
+                        showWarning(wv, url);
                     }
                 }
-            });
-        } catch (Throwable t) {}
-            // 2. WebView 网页加载拦截
+            }
+        });
+    } catch (Throwable t) {}
+
+    // 2. 拦截网页加载入口 loadUrl
     try {
         XposedHelpers.findAndHookMethod(WebView.class, "loadUrl", String.class, new XC_MethodHook() {
             @Override protected void beforeHookedMethod(MethodHookParam param) {
@@ -62,29 +69,15 @@ public class HookEntry implements IXposedHookLoadPackage {
         });
     } catch (Throwable t) {}
 
+    // 3. 拦截所有跳转
     try {
-        XposedHelpers.findAndHookMethod(WebView.class, "postUrl", String.class, byte[].class, new XC_MethodHook() {
+        XposedHelpers.findAndHookMethod(WebView.class, "shouldOverrideUrlLoading", WebView.class, WebResourceRequest.class, new XC_MethodHook() {
             @Override protected void beforeHookedMethod(MethodHookParam param) {
-                String url = (String) param.args[0];
+                WebResourceRequest req = (WebResourceRequest) param.args[1];
                 WebView wv = (WebView) param.thisObject;
-                if (url != null && wv != null && checkUrl(wv.getContext(), url)) {
-                    param.setResult(null);
-                    wv.stopLoading();
-                    showWarning(wv, url);
-                }
-            }
-        });
-    } catch (Throwable t) {}
-    
-    try {
-        XposedHelpers.findAndHookMethod(WebView.class, "loadDataWithBaseURL", String.class, String.class, String.class, String.class, String.class, new XC_MethodHook() {
-            @Override protected void beforeHookedMethod(MethodHookParam param) {
-                String baseUrl = (String) param.args[0];
-                WebView wv = (WebView) param.thisObject;
-                if (baseUrl != null && wv != null && checkUrl(wv.getContext(), baseUrl)) {
-                    param.setResult(null);
-                    wv.stopLoading();
-                    showWarning(wv, baseUrl);
+                if (req != null && wv != null && checkUrl(wv.getContext(), req.getUrl().toString())) {
+                    param.setResult(true);
+                    showWarning(wv, req.getUrl().toString());
                 }
             }
         });
