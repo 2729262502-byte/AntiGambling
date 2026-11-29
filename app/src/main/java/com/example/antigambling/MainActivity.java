@@ -1,6 +1,9 @@
 package com.example.antigambling;
 
 import android.app.*;
+import android.content.Context;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.ViewGroup;
@@ -8,23 +11,52 @@ import android.widget.*;
 import java.util.*;
 
 public class MainActivity extends Activity {
-    private LinearLayout mainLayout;
     private TextView tvStats;
 
     @Override
     protected void onCreate(Bundle s) {
         super.onCreate(s);
+        
         ScrollView scroll = new ScrollView(this);
-        mainLayout = new LinearLayout(this);
-        mainLayout.setOrientation(LinearLayout.VERTICAL);
-        mainLayout.setPadding(50, 50, 50, 50);
-        scroll.addView(mainLayout);
+        GradientDrawable bg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.parseColor("#121212"), Color.parseColor("#2A2A35")}
+        );
+        scroll.setBackground(bg);
+        
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(50, 80, 50, 50);
+        scroll.addView(root);
         setContentView(scroll);
 
-        TextView title1 = new TextView(this); title1.setText("① 添加黑名单"); title1.setTextSize(18); mainLayout.addView(title1);
-        EditText etInput = new EditText(this); etInput.setHint("输入域名或关键词，空格分隔"); mainLayout.addView(etInput);
-        Button btnAdd = new Button(this); btnAdd.setText("添加到黑名单"); mainLayout.addView(btnAdd);
+        TextView header = new TextView(this);
+        header.setText("戒赌卫士");
+        header.setTextColor(Color.WHITE);
+        header.setTextSize(32f);
+        header.setGravity(Gravity.CENTER);
+        header.setTypeface(null, android.graphics.Typeface.BOLD);
+        header.setPadding(0, 0, 0, 60);
+        root.addView(header);
+
+        // ================= 卡片 1：添加黑名单 =================
+        LinearLayout card1 = createGlassCard();
+        addTitle(card1, "① 添加黑名单");
         
+        EditText etInput = new EditText(this);
+        etInput.setHint("输入域名或关键词，空格分隔");
+        etInput.setHintTextColor(Color.parseColor("#88FFFFFF"));
+        etInput.setTextColor(Color.WHITE);
+        etInput.setBackground(createGlassBg("#1AFFFFFF", 30, "#33FFFFFF"));
+        etInput.setPadding(30, 20, 30, 20);
+        card1.addView(etInput);
+
+        Button btnAdd = createGlassBtn("添加到黑名单", "#CCFFFFFF", Color.BLACK);
+        LinearLayout.LayoutParams p1 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        p1.topMargin = 30;
+        card1.addView(btnAdd, p1);
+        root.addView(card1);
+
         btnAdd.setOnClickListener(v -> {
             String text = etInput.getText().toString().trim();
             if(!text.isEmpty()) {
@@ -35,30 +67,96 @@ public class MainActivity extends Activity {
                 etInput.setText(""); refreshStats(); Toast.makeText(this, "已添加", Toast.LENGTH_SHORT).show();
             }
         });
+            // ================= 卡片 2：黑名单管理 =================
+    LinearLayout card2 = createGlassCard();
+    addTitle(card2, "② 黑名单管理");
+    
+    LinearLayout row1 = new LinearLayout(this);
+    row1.setOrientation(LinearLayout.HORIZONTAL);
+    row1.setGravity(Gravity.CENTER);
+    
+    Button btnViewHosts = createGlassBtn("查看域名", "#26FFFFFF", Color.WHITE);
+    Button btnViewKeywords = createGlassBtn("查看关键词", "#26FFFFFF", Color.WHITE);
+    Button btnClear = createGlassBtn("清空", "#33FF5555", Color.WHITE);
 
-        TextView title2 = new TextView(this); title2.setText("\n② 黑名单管理"); title2.setTextSize(18); mainLayout.addView(title2);
-        LinearLayout row1 = new LinearLayout(this); row1.setOrientation(LinearLayout.HORIZONTAL);
-        Button btnViewHosts = new Button(this); btnViewHosts.setText("查看域名");
-        Button btnViewKeywords = new Button(this); btnViewKeywords.setText("查看关键词");
-        Button btnClear = new Button(this); btnClear.setText("清空");
-        row1.addView(btnViewHosts); row1.addView(btnViewKeywords); row1.addView(btnClear);
-        mainLayout.addView(row1);
+    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+    lp.rightMargin = 10;
+    row1.addView(btnViewHosts, lp);
+    row1.addView(btnViewKeywords, lp);
+    row1.addView(btnClear, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    
+    card2.addView(row1);
+    root.addView(card2);
 
-        btnViewHosts.setOnClickListener(v -> showList(true));
-        btnViewKeywords.setOnClickListener(v -> showList(false));
-        btnClear.setOnClickListener(v -> {
-            BlacklistStore.clear(this); refreshStats(); Toast.makeText(this, "已清空", Toast.LENGTH_SHORT).show();
-        });
+    btnViewHosts.setOnClickListener(v -> showList(true));
+    btnViewKeywords.setOnClickListener(v -> showList(false));
+    btnClear.setOnClickListener(v -> {
+        BlacklistStore.clear(this); refreshStats(); Toast.makeText(this, "已清空", Toast.LENGTH_SHORT).show();
+    });
 
-        TextView title3 = new TextView(this); title3.setText("\n③ 弹窗文案管理"); title3.setTextSize(18); mainLayout.addView(title3);
-        Button btnDialog = new Button(this); btnDialog.setText("管理弹窗文案 (严厉/温和)"); mainLayout.addView(btnDialog);
-        btnDialog.setOnClickListener(v -> openDialogList());
+    // ================= 卡片 3：弹窗文案 =================
+    LinearLayout card3 = createGlassCard();
+    addTitle(card3, "③ 弹窗文案管理");
+    
+    Button btnDialog = createGlassBtn("管理弹窗文案 (严厉/温和)", "#26FFFFFF", Color.WHITE);
+    card3.addView(btnDialog, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    root.addView(card3);
 
-        tvStats = new TextView(this); tvStats.setPadding(0, 50, 0, 0); tvStats.setTextSize(14); mainLayout.addView(tvStats);
-        refreshStats();
+    btnDialog.setOnClickListener(v -> openDialogList());
+
+    // ================= 底部状态栏 =================
+    tvStats = new TextView(this);
+    tvStats.setPadding(0, 60, 0, 0);
+    tvStats.setTextSize(14);
+    tvStats.setTextColor(Color.parseColor("#99FFFFFF"));
+    tvStats.setGravity(Gravity.CENTER);
+    root.addView(tvStats);
+    refreshStats();
     }
-    private void refreshStats() {
-    tvStats.setText("当前状态：\n域名 " + BlacklistStore.getHosts(this).size() + " 个\n关键词 " + BlacklistStore.getKeywords(this).size() + " 个");
+    // ================= 辅助方法：生成玻璃卡片 =================
+private LinearLayout createGlassCard() {
+    LinearLayout card = new LinearLayout(this);
+    card.setOrientation(LinearLayout.VERTICAL);
+    card.setBackground(createGlassBg("#26FFFFFF", 60, "#4DFFFFFF"));
+    card.setPadding(40, 40, 40, 40);
+    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+    lp.bottomMargin = 50;
+    card.setLayoutParams(lp);
+    return card;
+}
+
+private void addTitle(LinearLayout parent, String text) {
+    TextView tv = new TextView(this);
+    tv.setText(text);
+    tv.setTextColor(Color.WHITE);
+    tv.setTextSize(18f);
+    tv.setTypeface(null, android.graphics.Typeface.BOLD);
+    tv.setPadding(0, 0, 0, 30);
+    parent.addView(tv);
+}
+
+private GradientDrawable createGlassBg(String fillColor, int radius, String strokeColor) {
+    GradientDrawable bg = new GradientDrawable();
+    bg.setColor(Color.parseColor(fillColor));
+    bg.setCornerRadius(radius);
+    bg.setStroke(2, Color.parseColor(strokeColor));
+    return bg;
+}
+
+private Button createGlassBtn(String text, String bgColor, int textColor) {
+    Button btn = new Button(this);
+    btn.setText(text);
+    btn.setTextColor(textColor);
+    btn.setTextSize(15f);
+    btn.setAllCaps(false);
+    btn.setBackground(createGlassBg(bgColor, 40, "#33FFFFFF"));
+    btn.setStateListAnimator(null);
+    btn.setPadding(20, 20, 20, 20);
+    return btn;
+}
+    // ================= 核心交互逻辑 =================
+private void refreshStats() {
+    tvStats.setText("当前状态：域名 " + BlacklistStore.getHosts(this).size() + " 个  |  关键词 " + BlacklistStore.getKeywords(this).size() + " 个");
 }
 
 private void showList(boolean isHost) {
