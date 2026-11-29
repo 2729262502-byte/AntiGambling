@@ -14,11 +14,13 @@ import android.view.Gravity;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import java.io.IOException;
-import java.net.URL;
+import java.io.ByteArrayInputStream;
 import java.util.*;
 import de.robv.android.xposed.*;
 import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam;
@@ -29,40 +31,9 @@ public class HookEntry implements IXposedHookLoadPackage {
 
     @Override
     public void handleLoadPackage(LoadPackageParam lpparam) {
-        XposedBridge.log("AntiGambling 抓包版注入: " + lpparam.packageName);
+        XposedBridge.log("AntiGambling 终极渲染拦截注入: " + lpparam.packageName);
 
-        // 1. 抓底层 URL 网络请求
-        try {
-            XposedHelpers.findAndHookMethod(URL.class, "openConnection", new XC_MethodHook() {
-                @Override protected void beforeHookedMethod(MethodHookParam param) {
-                    URL url = (URL) param.thisObject;
-                    if (url != null && checkUrl(url.toString())) {
-                        XposedBridge.log("AntiGambling 拦截底层网络: " + url);
-                        param.setThrowable(new IOException("AntiGambling Blocked")); // 掐断网络
-                        showWarning(url.toString());
-                    }
-                }
-            });
-        } catch (Throwable t) {}
-
-        // 2. 抓 OkHttp 请求 (很多App和浏览器用的底层网络库)
-        try {
-            XposedHelpers.findAndHookMethod("okhttp3.OkHttpClient", lpparam.classLoader, "newCall", "okhttp3.Request", new XC_MethodHook() {
-                @Override protected void beforeHookedMethod(MethodHookParam param) {
-                    Object request = param.args[0];
-                    if (request != null) {
-                        String url = (String) XposedHelpers.callMethod(request, "url");
-                        if (url != null && checkUrl(url)) {
-                            XposedBridge.log("AntiGambling 拦截OkHttp: " + url);
-                            param.setResult(null);
-                            showWarning(url);
-                        }
-                    }
-                }
-            });
-        } catch (Throwable t) {}
-
-        // 3. 兜底：拦截网页直接加载
+        // 1. 拦截网页加载
         try {
             XposedHelpers.findAndHookMethod(WebView.class, "loadUrl", String.class, new XC_MethodHook() {
                 @Override protected void beforeHookedMethod(MethodHookParam param) {
@@ -70,9 +41,31 @@ public class HookEntry implements IXposedHookLoadPackage {
                     if (url != null && checkUrl(url)) {
                         param.setResult(null);
                         if (param.thisObject instanceof WebView) {
-                            ((WebView) param.thisObject).stopLoading();
+                            WebView wv = (WebView) param.thisObject;
+                            wv.stopLoading();
+                            wv.loadUrl("about:blank");
+                            showWarning(wv.getContext(), url);
                         }
-                        showWarning(url);
+                    }
+                }
+            });
+        } catch (Throwable t) {}
+
+        // 2. 模拟抓包：拦截 WebView 内部发出的所有网络请求（配合防崩溃）
+        try {
+            XposedHelpers.findAndHookMethod(WebViewClient.class, "shouldInterceptRequest", WebView.class, WebResourceRequest.class, new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam param) {
+                    // 严格判断参数类型，防止 OPPO 浏览器乱塞对象导致崩溃
+                    if (param.args[0] instanceof WebView && param.args[1] instanceof WebResourceRequest) {
+                        WebView wv = (WebView) param.args[0];
+                        WebResourceRequest req = (WebResourceRequest) param.args[1];
+                        String url = req.getUrl().toString();
+                        if (checkUrl(url)) {
+                            XposedBridge.log("AntiGambling 抓包成功: " + url);
+                            // 直接返回一个空页面，掐断网络
+                            param.setResult(new WebResourceResponse("text/html", "utf-8", new ByteArrayInputStream("".getBytes())));
+                            showWarning(wv.getContext(), url);
+                        }
                     }
                 }
             });
@@ -113,8 +106,7 @@ private static void refreshData(Context ctx) {
         if (c != null) { while (c.moveToNext()) KEYWORDS.add(c.getString(0)); c.close(); }
     } catch (Throwable ignored) {}
 }
-        private void showWarning(String url) {
-        Context ctx = AndroidAppHelper.currentApplication();
+        private void showWarning(Context ctx, String url) {
         if (ctx == null) return;
         new Handler(Looper.getMainLooper()).post(() -> {
             try {
@@ -138,7 +130,7 @@ private static void refreshData(Context ctx) {
                 layout.addView(title);
                 
                 TextView msg = new TextView(ctx);
-                msg.setText("检测到访问疑似赌博网站：\n\n" + url + "\n\n已强制拦截网络请求！");
+                msg.setText("检测到访问疑似赌博网站：\n\n" + url + "\n\n已强制拦截！");
                 msg.setTextColor(Color.parseColor("#B0B0B0"));
                 msg.setTextSize(16f);
                 msg.setPadding(0, 40, 0, 60);
