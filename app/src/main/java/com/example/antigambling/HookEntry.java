@@ -14,10 +14,9 @@ import android.view.Gravity;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
-import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
-import android.widget.LinearLayout;
-import android.widget.TextView;
+import java.net.URL;
+import java.net.SocketException;
 import java.util.*;
 import de.robv.android.xposed.*;
 import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam;
@@ -28,127 +27,105 @@ public class HookEntry implements IXposedHookLoadPackage {
 
     @Override
     public void handleLoadPackage(LoadPackageParam lpparam) {
-        XposedBridge.log("AntiGambling 终极追踪版注入: " + lpparam.packageName);
+        XposedBridge.log("AntiGambling 抓包版注入: " + lpparam.packageName);
 
-        // 1. Hook loadUrl
+        // 1. 底层网络拦截（抓包）
         try {
-            XposedHelpers.findAndHookMethod(WebView.class, "loadUrl", String.class, new XC_MethodHook() {
+            XposedHelpers.findAndHookMethod(URL.class, "openConnection", new XC_MethodHook() {
                 @Override protected void beforeHookedMethod(MethodHookParam param) {
-                    String url = (String) param.args[0];
-                    WebView wv = (WebView) param.thisObject;
-                    if (url == null || wv == null) return;
-                    XposedBridge.log("AntiGambling 抓到 loadUrl: " + url);
-                    if (checkUrl(wv.getContext(), url)) { param.setResult(null); showWarning(wv, url); }
-                }
-                @Override protected void afterHookedMethod(MethodHookParam param) {
-                    String url = (String) param.args[0];
-                    WebView wv = (WebView) param.thisObject;
-                    if (url != null && url.startsWith("http")) checkContent(wv, url);
-                }
-            });
-        } catch (Throwable t) {}
-
-        // 2. Hook postUrl (重要：很多网站用这个绕过检测)
-        try {
-            XposedHelpers.findAndHookMethod(WebView.class, "postUrl", String.class, byte[].class, new XC_MethodHook() {
-                @Override protected void beforeHookedMethod(MethodHookParam param) {
-                    String url = (String) param.args[0];
-                    WebView wv = (WebView) param.thisObject;
-                    if (url != null && wv != null) {
-                        XposedBridge.log("AntiGambling 抓到 postUrl: " + url);
-                        if (checkUrl(wv.getContext(), url)) { param.setResult(null); showWarning(wv, url); }
+                    URL url = (URL) param.thisObject;
+                    if (url != null && checkUrl(null, url.toString())) {
+                        XposedBridge.log("AntiGambling 底层拦截: " + url);
+                        param.setThrowable(new SocketException("Blocked"));
                     }
                 }
-                @Override protected void afterHookedMethod(MethodHookParam param) {
-                    String url = (String) param.args[0];
-                    WebView wv = (WebView) param.thisObject;
-                    if (url != null && url.startsWith("http")) checkContent(wv, url);
-                }
             });
         } catch (Throwable t) {}
+            // 2. WebView 网页加载拦截
+    try {
+        XposedHelpers.findAndHookMethod(WebView.class, "loadUrl", String.class, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam param) {
+                String url = (String) param.args[0];
+                WebView wv = (WebView) param.thisObject;
+                if (url != null && wv != null && checkUrl(wv.getContext(), url)) {
+                    param.setResult(null);
+                    wv.stopLoading();
+                    wv.loadUrl("about:blank");
+                    showWarning(wv, url);
+                }
+            }
+            @Override protected void afterHookedMethod(MethodHookParam param) {
+                String url = (String) param.args[0];
+                WebView wv = (WebView) param.thisObject;
+                if (url != null && url.startsWith("http")) checkContent(wv, url);
+            }
+        });
+    } catch (Throwable t) {}
 
-        // 3. 拦截旧版跳转
-        try {
-            XposedHelpers.findAndHookMethod(WebView.class, "shouldOverrideUrlLoading", WebView.class, String.class, new XC_MethodHook() {
-                @Override protected void beforeHookedMethod(MethodHookParam param) {
-                    String url = (String) param.args[1];
-                    WebView wv = (WebView) param.thisObject;
-                    if (url == null || wv == null) return;
-                    XposedBridge.log("AntiGambling 抓到旧版跳转: " + url);
-                    if (checkUrl(wv.getContext(), url)) { param.setResult(true); showWarning(wv, url); }
+    try {
+        XposedHelpers.findAndHookMethod(WebView.class, "postUrl", String.class, byte[].class, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam param) {
+                String url = (String) param.args[0];
+                WebView wv = (WebView) param.thisObject;
+                if (url != null && wv != null && checkUrl(wv.getContext(), url)) {
+                    param.setResult(null);
+                    wv.stopLoading();
+                    showWarning(wv, url);
                 }
-            });
-        } catch (Throwable t) {}
-
-        // 4. 拦截新版跳转
-        try {
-            XposedHelpers.findAndHookMethod(WebView.class, "shouldOverrideUrlLoading", WebView.class, WebResourceRequest.class, new XC_MethodHook() {
-                @Override protected void beforeHookedMethod(MethodHookParam param) {
-                    WebResourceRequest req = (WebResourceRequest) param.args[1];
-                    WebView wv = (WebView) param.thisObject;
-                    if (req == null || wv == null) return;
-                    String url = req.getUrl().toString();
-                    XposedBridge.log("AntiGambling 抓到新版跳转: " + url);
-                    if (checkUrl(wv.getContext(), url)) { param.setResult(true); showWarning(wv, url); }
+            }
+        });
+    } catch (Throwable t) {}
+    
+    try {
+        XposedHelpers.findAndHookMethod(WebView.class, "loadDataWithBaseURL", String.class, String.class, String.class, String.class, String.class, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam param) {
+                String baseUrl = (String) param.args[0];
+                WebView wv = (WebView) param.thisObject;
+                if (baseUrl != null && wv != null && checkUrl(wv.getContext(), baseUrl)) {
+                    param.setResult(null);
+                    wv.stopLoading();
+                    showWarning(wv, baseUrl);
                 }
-            });
-        } catch (Throwable t) {}
+            }
+        });
+    } catch (Throwable t) {}
     }
     private boolean checkUrl(Context ctx, String url) {
     if (url == null || !url.startsWith("http")) return false;
-    refreshData(ctx);
+    if (ctx != null) refreshData(ctx);
     String lower = url.toLowerCase(Locale.ROOT);
     for (String host : HOSTS) {
-        if (lower.contains(host)) { XposedBridge.log("AntiGambling 命中域名: " + host); return true; }
+        if (lower.contains(host)) return true;
     }
     for (String kw : KEYWORDS) {
-        if (lower.contains(kw.toLowerCase(Locale.ROOT))) { XposedBridge.log("AntiGambling 命中关键词: " + kw); return true; }
+        if (lower.contains(kw.toLowerCase(Locale.ROOT))) return true;
     }
     return false;
 }
 
 private void checkContent(WebView wv, String url) {
-    XposedBridge.log("AntiGambling 启动内容扫描: " + url);
-    wv.postDelayed(() -> extractAndCheckText(wv, url), 2000); // 2秒后扫一次
-    wv.postDelayed(() -> extractAndCheckText(wv, url), 5000); // 5秒后再扫一次（防慢加载）
-}
-
-private void extractAndCheckText(WebView wv, String url) {
-    try {
-        // 这次连隐藏的 html 和图片链接一起抓，防止文字变图片
-        String js = "(function(){" +
-                "try {" +
-                "var text = (document.title||'') + ' ' + (document.body?document.body.innerText:'');" +
-                "var imgs = document.querySelectorAll('img');" +
-                "for(var i=0; i<imgs.length; i++){ text += ' ' + (imgs[i].src||'') + ' ' + (imgs[i].alt||''); }" +
-                "var html = document.body ? document.body.innerHTML : '';" +
-                "return text + ' ' + html;" +
-                "} catch(e) { return ''; }" +
-                "})()";
-
-        wv.evaluateJavascript(js, value -> {
-            if (value == null || value.isEmpty() || value.equals("null")) return;
-            String text = value.toLowerCase(Locale.ROOT);
-            String preview = text.length() > 150 ? text.substring(0, 150) : text;
-            XposedBridge.log("AntiGambling 网页内容提取预览: " + preview); // 打出来看看抓到了啥
-
-            String[] deadlyWords = {"博彩", "赌博", "百家乐", "拉斯维加斯", "注册送彩金", "首存", "老虎机", "棋牌", "娱乐城", "bocai", "dubo", "baijiale"};
-            for (String word : deadlyWords) {
-                if (text.contains(word)) {
-                    XposedBridge.log("AntiGambling 内容命中内置词: " + word);
-                    showWarning(wv, url);
-                    return;
+    wv.postDelayed(() -> {
+        try {
+            String js = "(function(){try{return (document.title||'')+' '+(document.body?document.body.innerText:'');}catch(e){return '';}})()";
+            wv.evaluateJavascript(js, value -> {
+                if (value == null || value.equals("null")) return;
+                String text = value.toLowerCase(Locale.ROOT);
+                String[] words = {"博彩", "赌博", "百家乐", "拉斯维加斯", "注册送彩金", "老虎机", "娱乐城"};
+                for (String w : words) {
+                    if (text.contains(w)) {
+                        showWarning(wv, url);
+                        return;
+                    }
                 }
-            }
-            for (String kw : KEYWORDS) {
-                if (text.contains(kw.toLowerCase(Locale.ROOT))) {
-                    XposedBridge.log("AntiGambling 内容命中动态词: " + kw);
-                    showWarning(wv, url);
-                    break;
+                for (String kw : KEYWORDS) {
+                    if (text.contains(kw.toLowerCase(Locale.ROOT))) {
+                        showWarning(wv, url);
+                        break;
+                    }
                 }
-            }
-        });
-    } catch (Throwable t) {}
+            });
+        } catch (Throwable t) {}
+    }, 2000);
 }
 
 private static void refreshData(Context ctx) {
@@ -187,7 +164,7 @@ private static void refreshData(Context ctx) {
                 title.setGravity(Gravity.CENTER);
                 layout.addView(title);
                 TextView msg = new TextView(ctx);
-                msg.setText("检测到疑似赌博网站：\n\n" + url + "\n\n请立刻停止访问！");
+                msg.setText("检测到访问赌博网站：\n\n" + url + "\n\n已强制拦截！");
                 msg.setTextColor(Color.parseColor("#B0B0B0"));
                 msg.setTextSize(16f);
                 msg.setPadding(0, 40, 0, 60);
