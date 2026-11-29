@@ -23,7 +23,6 @@ import de.robv.android.xposed.*;
 import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam;
 
 public class HookEntry implements IXposedHookLoadPackage {
-    // 用于存储动态读取的域名和关键词
     private static final Set<String> HOSTS = new HashSet<>(), KEYWORDS = new HashSet<>();
     private static long lastRefresh = 0;
 
@@ -31,45 +30,49 @@ public class HookEntry implements IXposedHookLoadPackage {
     public void handleLoadPackage(LoadPackageParam lpparam) {
         XposedBridge.log("AntiGambling 启动注入: " + lpparam.packageName);
 
-        // 1. 拦截 loadUrl
-        XposedHelpers.findAndHookMethod(WebView.class, "loadUrl", String.class, new XC_MethodHook() {
-            @Override
-            protected void beforeHookedMethod(MethodHookParam param) {
-                String url = (String) param.args[0];
-                WebView wv = (WebView) param.thisObject;
-                if (url == null || wv == null) return;
-                
-                if (checkUrl(wv.getContext(), url)) {
-                    param.setResult(null);
-                    showWarning(wv, url);
+        // 1. Hook loadUrl 拦截新网址
+        try {
+            XposedHelpers.findAndHookMethod(WebView.class, "loadUrl", String.class, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    String url = (String) param.args[0];
+                    WebView wv = (WebView) param.thisObject;
+                    if (url == null || wv == null) return;
+                    if (checkUrl(wv.getContext(), url)) {
+                        param.setResult(null);
+                        showWarning(wv, url);
+                    }
                 }
-            }
-            @Override
-            protected void afterHookedMethod(MethodHookParam param) {
-                String url = (String) param.args[0];
-                WebView wv = (WebView) param.thisObject;
-                // 页面加载后，偷偷检测正文
-                if (url != null && url.startsWith("http")) {
-                    checkContent(wv, url);
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    String url = (String) param.args[0];
+                    WebView wv = (WebView) param.thisObject;
+                    if (url != null && url.startsWith("http")) {
+                        checkContent(wv, url); // 加载完成后偷偷检查源码内容
+                    }
                 }
-            }
-        });
+            });
+        } catch (Throwable t) {
+            XposedBridge.log("AntiGambling Hook loadUrl 失败: " + t.getMessage());
+        }
 
-        // 2. 拦截网页内跳转 (旧版 API)
-        XposedHelpers.findAndHookMethod(WebView.class, "shouldOverrideUrlLoading", WebView.class, String.class, new XC_MethodHook() {
-            @Override
-            protected void beforeHookedMethod(MethodHookParam param) {
-                String url = (String) param.args[1];
-                WebView wv = (WebView) param.thisObject;
-                if (url == null || wv == null) return;
-                if (checkUrl(wv.getContext(), url)) {
-                    param.setResult(true);
-                    showWarning(wv, url);
+        // 2. 拦截网页内跳转 (旧版 API，带防崩溃)
+        try {
+            XposedHelpers.findAndHookMethod(WebView.class, "shouldOverrideUrlLoading", WebView.class, String.class, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    String url = (String) param.args[1];
+                    WebView wv = (WebView) param.thisObject;
+                    if (url == null || wv == null) return;
+                    if (checkUrl(wv.getContext(), url)) {
+                        param.setResult(true);
+                        showWarning(wv, url);
+                    }
                 }
-            }
-        });
+            });
+        } catch (Throwable ignored) {}
 
-        // 3. 拦截网页内跳转 (新版 API，防变种跳转必备)
+        // 3. 拦截网页内跳转 (新版 API，新版安卓全靠它)
         try {
             XposedHelpers.findAndHookMethod(WebView.class, "shouldOverrideUrlLoading", WebView.class, WebResourceRequest.class, new XC_MethodHook() {
                 @Override
@@ -86,82 +89,79 @@ public class HookEntry implements IXposedHookLoadPackage {
             });
         } catch (Throwable ignored) {}
     }
-    // 匹配域名、URL特征 以及 URL里的关键词
-private boolean checkUrl(Context ctx, String url) {
+    private boolean checkUrl(Context ctx, String url) {
     if (url == null || !url.startsWith("http")) return false;
     refreshData(ctx);
     String lower = url.toLowerCase(Locale.ROOT);
     
-    // 1. 匹配你添加的黑名单域名（哪怕它变成了变种域名，只要包含关键字就杀）
     for (String host : HOSTS) {
-        if (lower.contains(host)) {
-            XposedBridge.log("AntiGambling 域名命中: " + host);
-            return true;
-        }
+        if (lower.contains(host)) return true;
     }
-    
-    // 2. 匹配特有的跳转特征 (针对随机生成的注册路径)
-    if (lower.contains("entry/register") || lower.contains("i_code=")) {
-        XposedBridge.log("AntiGambling 命中跳转特征: " + url);
-        return true;
-    }
-    
-    // 3. 匹配你添加的动态关键词
+    if (lower.contains("entry/register") || lower.contains("i_code=")) return true;
     for (String kw : KEYWORDS) {
-        if (lower.contains(kw.toLowerCase(Locale.ROOT))) {
-            XposedBridge.log("AntiGambling URL命中关键词: " + kw);
-            return true;
-        }
+        if (lower.contains(kw.toLowerCase(Locale.ROOT))) return true;
     }
     return false;
 }
 
-// 读取网页正文，检测内容
+// 读取网页，进行“透视”检测 (防图片化、防隐藏)
 private void checkContent(WebView wv, String url) {
-    // 延迟2秒等网页完全渲染，再抓取文字
     wv.postDelayed(() -> {
         try {
-            wv.evaluateJavascript("(function(){return (document.title||'')+' '+(document.body?document.body.innerText:'');})()", value -> {
+            // 抓取标题、正文、图片链接(src)和描述(alt)，以及隐藏的源码(innerHTML)
+            String js = "(function(){" +
+                    "try {" +
+                    "var text = (document.title||'') + ' ' + (document.body?document.body.innerText:'');" +
+                    "var imgs = document.querySelectorAll('img');" +
+                    "for(var i=0; i<imgs.length; i++){ text += ' ' + (imgs[i].src||'') + ' ' + (imgs[i].alt||''); }" +
+                    "var html = document.body ? document.body.innerHTML : '';" +
+                    "return text + ' ' + html;" +
+                    "} catch(e) { return ''; }" +
+                    "})()";
+
+            wv.evaluateJavascript(js, value -> {
                 if (value == null) return;
                 String text = value.toLowerCase(Locale.ROOT);
                 
-                // 1. 内置的兜底特征词
-                if (text.contains("博彩") || text.contains("赌博") || text.contains("百家乐") || text.contains("拉斯维加斯") || text.contains("注册送彩金")) {
-                    XposedBridge.log("AntiGambling 网页正文命中内置词: " + url);
-                    showWarning(wv, url);
-                    return;
+                // 内置强力特征词
+                String[] deadlyWords = {"博彩", "赌博", "百家乐", "拉斯维加斯", "注册送彩金", "首存", "老虎机", "棋牌", "娱乐城", "bocai", "dubo", "baijiale"};
+                for (String word : deadlyWords) {
+                    if (text.contains(word)) {
+                        XposedBridge.log("AntiGambling 源码/图片命中特征词: " + word);
+                        showWarning(wv, url);
+                        return;
+                    }
                 }
                 
-                // 2. 匹配你在 App 里添加的动态关键词
+                // 匹配 App 里的动态关键词
                 for (String kw : KEYWORDS) {
                     if (text.contains(kw.toLowerCase(Locale.ROOT))) {
-                        XposedBridge.log("AntiGambling 网页正文命中关键词: " + kw);
+                        XposedBridge.log("AntiGambling 源码/图片命中动态词: " + kw);
                         showWarning(wv, url);
                         break;
                     }
                 }
             });
-        } catch (Throwable ignored) {}
-    }, 2000);
+        } catch (Throwable t) {
+            XposedBridge.log("AntiGambling 网页内容检测异常: " + t.getMessage());
+        }
+    }, 3000);
 }
 
-// 读取 App 里的配置数据
 private static void refreshData(Context ctx) {
     if (ctx == null || System.currentTimeMillis() - lastRefresh < 1000) return;
     lastRefresh = System.currentTimeMillis();
-    
+    HOSTS.clear(); KEYWORDS.clear();
     try {
         Cursor c = ctx.getContentResolver().query(Uri.parse("content://com.example.antigambling.provider/hosts"), null, null, null, null);
-        if (c != null) { HOSTS.clear(); while (c.moveToNext()) HOSTS.add(c.getString(0).toLowerCase(Locale.ROOT)); c.close(); }
+        if (c != null) { while (c.moveToNext()) HOSTS.add(c.getString(0).toLowerCase(Locale.ROOT)); c.close(); }
     } catch (Throwable ignored) {}
-    
     try {
         Cursor c = ctx.getContentResolver().query(Uri.parse("content://com.example.antigambling.provider/keywords"), null, null, null, null);
-        if (c != null) { KEYWORDS.clear(); while (c.moveToNext()) KEYWORDS.add(c.getString(0)); c.close(); }
+        if (c != null) { while (c.moveToNext()) KEYWORDS.add(c.getString(0)); c.close(); }
     } catch (Throwable ignored) {}
 }
-        // 弹窗 UI 代码
-    private void showWarning(WebView wv, String url) {
+        private void showWarning(WebView wv, String url) {
         Context ctx = wv.getContext();
         if (ctx == null) return;
 
@@ -171,9 +171,9 @@ private static void refreshData(Context ctx) {
                 dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
                 GradientDrawable glassBg = new GradientDrawable();
-                glassBg.setColor(Color.parseColor("#E61E1E1E"));
-                glassBg.setCornerRadius(60f);
-                glassBg.setStroke(3, Color.parseColor("#33FFFFFF"));
+                glassBg.setColor(Color.parseColor("#E61E1E1E")); // 90%深色透明背景
+                glassBg.setCornerRadius(60f); // 大圆角
+                glassBg.setStroke(3, Color.parseColor("#33FFFFFF")); // 细白边
 
                 LinearLayout layout = new LinearLayout(ctx);
                 layout.setOrientation(LinearLayout.VERTICAL);
@@ -189,7 +189,7 @@ private static void refreshData(Context ctx) {
                 layout.addView(title);
 
                 TextView msg = new TextView(ctx);
-                msg.setText("检测到疑似赌博网站，并试图进行变种跳转：\n\n" + url + "\n\n请立刻停止访问，保护您的财产安全！");
+                msg.setText("检测到疑似赌博网站：\n\n" + url + "\n\n请立刻停止访问，保护财产安全！");
                 msg.setTextColor(Color.parseColor("#B0B0B0"));
                 msg.setTextSize(16f);
                 msg.setPadding(0, 40, 0, 60);
@@ -197,7 +197,7 @@ private static void refreshData(Context ctx) {
 
                 TextView btn = new TextView(ctx);
                 GradientDrawable btnBg = new GradientDrawable();
-                btnBg.setColor(Color.parseColor("#CCFFFFFF"));
+                btnBg.setColor(Color.parseColor("#CCFFFFFF")); // 80%白色磨砂底
                 btnBg.setCornerRadius(40f);
                 btn.setBackground(btnBg);
                 btn.setText("我清醒了，立刻离开");
@@ -224,9 +224,8 @@ private static void refreshData(Context ctx) {
                     window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
-                        window.setBackgroundBlurRadius(80);
+                        window.setBackgroundBlurRadius(80); // 毛玻璃模糊度
                     }
-                    
                     WindowManager.LayoutParams lp = new WindowManager.LayoutParams();
                     lp.copyFrom(window.getAttributes());
                     lp.width = (int) (ctx.getResources().getDisplayMetrics().widthPixels * 0.85);
@@ -237,7 +236,7 @@ private static void refreshData(Context ctx) {
                 dialog.show();
 
             } catch (Exception e) {
-                XposedBridge.log("AntiGambling 液态玻璃弹窗失败: " + e.getMessage());
+                XposedBridge.log("AntiGambling 弹窗失败: " + e.getMessage());
             }
         });
     }
