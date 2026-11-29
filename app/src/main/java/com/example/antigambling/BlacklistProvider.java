@@ -5,16 +5,23 @@ import android.database.*;
 import android.net.Uri;
 
 public class BlacklistProvider extends ContentProvider {
-    @Override
-    public boolean onCreate() { return true; }
-
-    @Override
-    public Cursor query(Uri uri, String[] p, String s, String[] a, String o) {
+    @Override public boolean onCreate() { return true; }
+    @Override public Cursor query(Uri uri, String[] p, String s, String[] a, String o) {
         if (getContext() == null) return null;
         if (uri.toString().endsWith("/hosts")) {
             MatrixCursor c = new MatrixCursor(new String[]{"value"});
-            for (String x : BlacklistStore.getHosts(getContext())) {
-                c.addRow(new Object[]{x});
+            for (String x : BlacklistStore.getHosts(getContext())) c.addRow(new Object[]{x});
+            return c;
+        }
+        if (uri.toString().endsWith("/keywords")) {
+            MatrixCursor c = new MatrixCursor(new String[]{"value"});
+            for (String x : BlacklistStore.getKeywords(getContext())) c.addRow(new Object[]{x});
+            return c;
+        }
+        if (uri.toString().endsWith("/dialogs")) {
+            MatrixCursor c = new MatrixCursor(new String[]{"title","message","button","type"});
+            for (BlacklistStore.DialogConfig d : BlacklistStore.getDialogs(getContext())) {
+                c.addRow(new Object[]{d.title, d.message, d.button, d.type});
             }
             return c;
         }
